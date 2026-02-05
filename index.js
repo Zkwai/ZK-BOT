@@ -16,6 +16,10 @@ const client = new Client({
 // Store reaction roles configuration
 const reactionRoles = new Map();
 
+// Constants
+const CONFIRMATION_DELETE_DELAY = 5000;
+const TIME_REGEX = /^(\d+)([smhd])$/;
+
 // Bot ready event
 client.once('ready', () => {
     console.log(`✅ Bot connecté en tant que ${client.user.tag}`);
@@ -159,7 +163,7 @@ client.on('messageCreate', async (message) => {
             const reason = args.slice(1).join(' ') || 'Aucune raison fournie';
             
             try {
-                await member.ban({ reason, deleteMessageSeconds: 60 * 60 * 24 }); // Delete 1 day of messages
+                await member.ban({ reason, deleteMessageDays: 1 }); // Delete 1 day of messages
                 
                 const embed = new EmbedBuilder()
                     .setColor('#ff0000')
@@ -244,8 +248,7 @@ client.on('messageCreate', async (message) => {
             }
             
             // Parse duration
-            const timeRegex = /^(\d+)([smhd])$/;
-            const match = duration.match(timeRegex);
+            const match = duration.match(TIME_REGEX);
             
             if (!match) {
                 return message.reply('❌ Format de durée invalide! Utilisez: s (secondes), m (minutes), h (heures), d (jours)');
@@ -307,12 +310,14 @@ client.on('messageCreate', async (message) => {
             }
             
             try {
+                // Delete the specified amount plus the command message itself
                 const deleted = await message.channel.bulkDelete(amount + 1, true);
                 
                 const reply = await message.channel.send(`✅ ${deleted.size - 1} message(s) supprimé(s)!`);
                 
-                // Delete confirmation after 5 seconds
-                setTimeout(() => reply.delete().catch(() => {}), 5000);
+                // Delete confirmation message after 5 seconds
+                const CONFIRMATION_DELETE_DELAY = 5000;
+                setTimeout(() => reply.delete().catch(() => {}), CONFIRMATION_DELETE_DELAY);
             } catch (error) {
                 console.error(error);
                 await message.reply('❌ Erreur lors de la suppression des messages (messages trop anciens?).');
@@ -335,22 +340,42 @@ client.on('messageCreate', async (message) => {
             const role = message.mentions.roles.first();
             
             if (!emoji || !role) {
-                return message.reply('❌ Usage: `!reactionrole <emoji> <@role>`');
+                return message.reply('❌ Usage: `!reactionrole <emoji> <@role>`\nRépondez à un message pour y ajouter la réaction, ou utilisez cette commande dans un message normal pour créer un nouveau message de rôle.');
+            }
+            
+            let targetMessage;
+            
+            // Check if this is a reply to another message
+            if (message.reference) {
+                try {
+                    targetMessage = await message.channel.messages.fetch(message.reference.messageId);
+                } catch (error) {
+                    return message.reply('❌ Impossible de récupérer le message cible.');
+                }
+            } else {
+                // Create a new message for reaction roles
+                const roleEmbed = new EmbedBuilder()
+                    .setColor('#0099ff')
+                    .setTitle('🎭 Rôles par Réaction')
+                    .setDescription(`Réagissez avec ${emoji} pour obtenir le rôle ${role}`)
+                    .setFooter({ text: 'Cliquez sur la réaction pour obtenir/retirer le rôle' })
+                    .setTimestamp();
+                
+                targetMessage = await message.channel.send({ embeds: [roleEmbed] });
             }
             
             // Store reaction role configuration
-            const messageId = message.id;
+            const messageId = targetMessage.id;
             reactionRoles.set(`${messageId}_${emoji}`, role.id);
             
             // Add reaction to the message
             try {
-                await message.react(emoji);
+                await targetMessage.react(emoji);
                 
                 const embed = new EmbedBuilder()
                     .setColor('#00ff00')
                     .setTitle('✅ Rôle par Réaction Configuré')
-                    .setDescription(`Réagissez avec ${emoji} pour obtenir le rôle ${role}`)
-                    .setFooter({ text: 'Cliquez sur la réaction pour obtenir/retirer le rôle' })
+                    .setDescription(`Réagissez avec ${emoji} sur le message pour obtenir le rôle ${role}`)
                     .setTimestamp();
                 
                 await message.reply({ embeds: [embed] });
@@ -365,22 +390,20 @@ client.on('messageCreate', async (message) => {
                 return message.reply('❌ Aucun rôle par réaction configuré pour le moment.');
             }
             
-            const embed = new EmbedBuilder()
-                .setColor('#0099ff')
-                .setTitle('📋 Rôles par Réaction Configurés')
-                .setDescription('Liste des rôles par réaction actifs:')
-                .setTimestamp();
-            
-            let description = '';
+            const rolesList = [];
             reactionRoles.forEach((roleId, key) => {
                 const [messageId, emoji] = key.split('_');
                 const role = message.guild.roles.cache.get(roleId);
                 if (role) {
-                    description += `${emoji} ➜ ${role}\n`;
+                    rolesList.push(`${emoji} ➜ ${role}`);
                 }
             });
             
-            embed.setDescription(description || 'Aucun rôle configuré');
+            const embed = new EmbedBuilder()
+                .setColor('#0099ff')
+                .setTitle('📋 Rôles par Réaction Configurés')
+                .setDescription(rolesList.join('\n') || 'Aucun rôle configuré')
+                .setTimestamp();
             
             await message.reply({ embeds: [embed] });
         }
